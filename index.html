@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxel demolition sandbox</title>
+<meta name="claude:search" content="A 3D voxel destruction engine in the browser with real structural analysis. Every 0.5 m voxel is a node in a beam-lattice finite-element model with real material properties; a background solver computes forces, cracks, plastic hinges and failures, and collapsing parts fall as rigid fragments that break on impact and settle as rubble. Place explosive charges, cut members and inspect forces on an office tower, brick house, stone arch bridge or castle keep.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--hot:#ff5a36;--panel:rgba(16,20,34,.86);--ink:#f4efe6;--dim:#b9b3c9}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;color:var(--ink);font:15px/1.45 "Chakra Petch",system-ui,sans-serif;
+ background:linear-gradient(#1f2f55 0%,#59618c 42%,#e2946a 76%,#f3c48e 100%)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+header{position:fixed;top:14px;left:16px;max-width:440px;pointer-events:none;text-shadow:0 2px 12px rgba(0,0,0,.5)}
+h1{margin:0;font-size:clamp(24px,3.6vw,38px);line-height:1.05;font-weight:700}
+header p{margin:6px 0 0;font-size:14px;opacity:.92}
+.card{background:var(--panel);border-radius:12px;padding:10px 14px;backdrop-filter:blur(6px)}
+#hud{position:fixed;top:14px;right:16px;width:300px;font-size:13px;max-height:calc(100% - 120px);overflow:auto}
+#hud h2,#insp h2{margin:0 0 4px;font-size:13px;color:var(--dim);font-weight:500}
+#hud dl,#insp dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 12px}
+#hud dd,#insp dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#hud dt,#insp dt{color:var(--dim)}
+#status{margin:2px 0 8px;font-size:14px}
+#status b{color:#ffd27a;font-weight:500}
+#bar{height:4px;border-radius:2px;background:rgba(255,255,255,.12);margin-bottom:8px;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:#ffd27a;transition:width .2s}
+#ramp{display:none;margin-top:8px}
+#ramp i{display:block;height:8px;border-radius:4px;background:linear-gradient(90deg,hsl(130,80%,32%),hsl(60,85%,45%),hsl(0,85%,55%))}
+#ramp div{display:flex;justify-content:space-between;font-size:12px;color:var(--dim)}
+body.sv #ramp{display:block}
+#legend{position:fixed;left:16px;bottom:150px;width:330px;font-size:12px;display:none;z-index:2}
+#legend h2{margin:0 0 4px;font-size:14px;font-weight:700}
+#legend .bar{height:10px;border-radius:5px}
+#legend .lab{display:flex;justify-content:space-between;color:var(--dim);margin-top:2px;font-variant-numeric:tabular-nums}
+#legend p{margin:4px 0 0;color:var(--dim)}
+#legend .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+#legend .row input{flex:1}
+#view{max-width:170px}
+#insp{position:fixed;left:16px;bottom:100px;width:280px;font-size:13px;display:none}
+#insp p{margin:4px 0 6px;color:var(--dim);font-size:12px}
+#info{color:#ffe2b8}
+#tools{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 20px);
+ display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;background:var(--panel);padding:9px;border-radius:16px;backdrop-filter:blur(6px)}
+.grp{display:flex;gap:4px;background:rgba(255,255,255,.07);border-radius:11px;padding:3px}
+button,select{font:inherit;font-size:15px;color:var(--ink);background:rgba(255,255,255,.1);border:0;border-radius:9px;min-height:44px;padding:0 13px;cursor:pointer}
+select{font-size:16px}
+option{color:#111}
+button:hover{background:rgba(255,255,255,.18)}
+button.on{background:var(--hot);color:#fff}
+button kbd{font:inherit;opacity:.6;font-size:12px;margin-left:6px}
+:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;font-size:14px;padding:0 4px;white-space:nowrap}
+label output{min-width:3.6em;font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--hot);width:96px;height:44px}
+#recset .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff4d3d;margin-right:7px;vertical-align:-1px}
+#rec.on{background:#c62d22}
+#rec.on .dot{background:#fff;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.25}}
+#rect{font-size:13px;font-variant-numeric:tabular-nums;color:var(--dim);padding:0 6px;align-self:center;white-space:nowrap}
+#rbar{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);display:none;gap:8px;align-items:center;background:var(--panel);padding:8px 10px;border-radius:14px;backdrop-filter:blur(6px);width:min(760px,calc(100% - 20px))}
+#rbar.show{display:flex}
+#rbar input[type=range]{flex:1;width:auto}
+#rbar #rtime{font-size:13px;font-variant-numeric:tabular-nums;min-width:8.5em;text-align:center}
+#rbar .tag{font-size:12px;font-weight:700;letter-spacing:.06em;color:#ff8a7a;padding:0 4px}
+body.replay #toolset,body.replay #armset{opacity:.35;pointer-events:none}
+#tip{position:fixed;left:16px;bottom:72px;font-size:12px;opacity:.85;text-shadow:0 1px 6px rgba(0,0,0,.5);pointer-events:none}
+#load{position:fixed;inset:0;display:grid;place-items:center;font-size:20px;pointer-events:none}
+#dbg{pointer-events:none;cursor:default}
+#fpc{pointer-events:none;cursor:default;display:none;z-index:5}
+body.fp #fpc{display:block}
+body.fp header,body.fp #hud,body.fp #insp,body.fp #legend,body.fp #fpanel,body.fp #tip,body.fp #tools,body.fp #softnote{display:none}
+body.fp canvas{cursor:none}
+#enbar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:rgba(255,255,255,.08);margin:6px 0 4px}
+#enbar i{display:block;height:100%}
+.ek{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+#fpanel{position:fixed;left:16px;top:14px;width:410px;max-height:calc(100% - 130px);overflow:auto;font-size:13px;display:none;z-index:2}
+#fpanel h2{margin:0 0 2px;font-size:15px;font-weight:700}
+#fpanel p{margin:2px 0 8px;color:var(--dim);font-size:12px}
+#fpanel .fg{display:grid;grid-template-columns:auto repeat(3,1fr);gap:2px 8px;align-items:center;margin-bottom:8px}
+#fpanel .fg.one{grid-template-columns:auto 1fr}
+#fpanel .fg b{font-weight:500;color:var(--dim);font-size:12px;text-align:center}
+#fpanel .fg span{color:var(--dim)}
+#fpanel .sl{display:flex;flex-direction:column;align-items:stretch;padding:0;gap:0;font-size:12px}
+#fpanel .sl input{width:100%;height:24px}
+#fpanel .sl output{text-align:center;font-variant-numeric:tabular-nums}
+#fpanel .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#fpanel .leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--dim);margin-top:6px}
+#fpanel .leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+#softnote{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);font-size:12px;opacity:.75;pointer-events:none;text-align:center;max-width:90vw}
+@media(max-width:820px){header p,#tip{display:none}#hud{top:auto;bottom:170px;right:10px;width:230px;max-height:40%;font-size:12px}#insp{bottom:170px;left:10px;width:200px}button kbd{display:none}}
+</style>
+</head>
+<body>
+<div id="load">Loading the demolition site…</div>
+<canvas id="c"></canvas>
+<canvas id="dbg"></canvas>
+<header>
+ <h1>Voxel demolition sandbox</h1>
+ <p>Every 0.5 m voxel is a node in a structural model that works out the force in every joint from real material properties. Where the structure gives way, it is cut into 2 m pieces held by connections that yield, hinge, buckle and tear like real reinforced concrete, steel and masonry. Pieces crumble where they strike, and the broken-off material is physical debris that piles up.</p>
+ <p id="info"></p>
+</header>
+<aside id="hud" class="card">
+ <h2>Structural analysis</h2>
+ <div id="status">Starting…</div>
+ <div id="bar"><i></i></div>
+ <dl>
+  <dt>Model</dt><dd id="h-model">–</dd>
+  <dt>Iterations</dt><dd id="h-it">–</dd>
+  <dt>Self-weight</dt><dd id="h-w">–</dd>
+  <dt>Debris &amp; hanging loads</dt><dd id="h-x">–</dd>
+  <dt>Support reactions</dt><dd id="h-r">–</dd>
+  <dt>Max deflection</dt><dd id="h-d">–</dd>
+  <dt>Critical joint</dt><dd id="h-c">–</dd>
+  <dt>Cracked / hinged</dt><dd id="h-k">–</dd>
+  <dt>Failures last step</dt><dd id="h-f">–</dd>
+ </dl>
+ <h2 style="margin-top:10px">Scene</h2>
+ <dl>
+  <dt>Voxels standing</dt><dd id="h-v">–</dd>
+  <dt>Pieces moving</dt><dd id="h-fr">–</dd>
+  <dt>Pieces at rest</dt><dd id="h-p">–</dd>
+  <dt>Debris fragments</dt><dd id="h-db">–</dd>
+  <dt>Connections</dt><dd id="h-rb">–</dd>
+  <dt>Fractures</dt><dd id="h-fx">–</dd>
+  <dt>FPS</dt><dd id="h-fps">–</dd>
+ </dl>
+ <h2 style="margin-top:10px" title="Energy put in by the explosives and by gravity (potential energy released as things fall), and where it is now">Energy</h2>
+ <div id="enbar"></div>
+ <dl>
+  <dt>Put in</dt><dd id="en-in">–</dd>
+  <dt><i class="ek" style="background:#ffb347"></i>Motion</dt><dd id="en-kin">–</dd>
+  <dt><i class="ek" style="background:#6fd3ff"></i>Elastic</dt><dd id="en-el">–</dd>
+  <dt><i class="ek" style="background:#c58cff"></i>Plastic work</dt><dd id="en-pl">–</dd>
+  <dt><i class="ek" style="background:#ff6a4d"></i>Cracks</dt><dd id="en-fr">–</dd>
+  <dt><i class="ek" style="background:#8a8f98"></i>Heat &amp; sound</dt><dd id="en-heat">–</dd>
+ </dl>
+ <div id="ramp"><i></i><div><span>0%</span><span>50%</span><span>100% of capacity</span></div></div>
+</aside>
+<aside id="insp" class="card"></aside>
+<aside id="legend" class="card" aria-label="View legend">
+ <h2 id="lg-t"></h2>
+ <div class="bar" id="lg-bar"></div>
+ <div class="lab" id="lg-lab"></div>
+ <p id="lg-p"></p>
+ <div id="lg-slice">
+  <div class="row"><select id="sl-o" aria-label="Slice orientation"><option value="h">Horizontal slice</option><option value="v">Vertical slice (x–y)</option></select></div>
+  <div class="row"><span id="sl-l">Height</span><input id="sl-k" type="range" min="0" max="47" step="1" value="1" aria-label="Slice position"><output id="sl-v">1.5 m</output></div>
+ </div>
+</aside>
+<aside id="fpanel" class="card" aria-label="Fracture and elasticity settings">
+ <h2>Fracture</h2>
+ <p>How pieces break when they hit something. Brick, stone and rubble use the concrete values, scaled down for their lower strength.</p>
+ <div class="fg" id="fmat"></div>
+ <div class="fg one" id="fglob"></div>
+ <h2 style="margin-top:4px">Elasticity</h2>
+ <p>Connections between pieces are springs with the material's real stiffness; impacts bounce by each material's restitution.</p>
+ <div class="fg one" id="felas"></div>
+ <div class="row"><button id="fdbg">Debug view<kbd>G</kbd></button><button id="fdef">Defaults</button></div>
+ <div class="leg"><span><i style="background:#9aa"></i>contact</span><span><i style="background:#8cf"></i>impact, no damage</span><span><i style="background:#fd5"></i>chipped</span><span><i style="background:#f44"></i>broke</span><span><i style="background:#ff7a2a;border-radius:0"></i>crack (broken bond)</span><span><i style="background:#f6f;border-radius:0"></i>connection broken by bending</span><span><i style="background:#fff;border-radius:0"></i>connection broken by impact</span></div>
+</aside>
+<div id="tip">Drag to orbit · right-drag to pan · scroll to zoom · 4 to place charges, Enter to fire · Space for slow motion · B to walk around in first person · V to change view · F for fracture settings · G for the debug view · C to record, P to replay</div>
+<div id="rbar" role="group" aria-label="Replay">
+ <span class="tag">REPLAY</span>
+ <button id="rpp" title="Play or pause (P)">Pause</button>
+ <input id="rpos" type="range" min="0" max="1000" step="1" value="0" aria-label="Position in the recording">
+ <span id="rtime">0.0 / 0.0 s</span>
+ <select id="rrate" aria-label="Replay speed" title="Replay speed, in simulated time">
+  <option value="0.05">1/20×</option>
+  <option value="0.1">1/10×</option>
+  <option value="0.25">1/4×</option>
+  <option value="0.5">1/2×</option>
+  <option value="1" selected>1× (real time)</option>
+  <option value="2">2×</option>
+ </select>
+ <button id="rexit" title="Leave the replay and carry on simulating (Esc)">Back to live<kbd>Esc</kbd></button>
+</div>
+<nav id="tools">
+ <div class="grp" id="toolset">
+  <button data-t="charge" class="on">Charge<kbd>1</kbd></button>
+  <button data-t="cut">Cut<kbd>2</kbd></button>
+  <button data-t="inspect">Inspect<kbd>3</kbd></button>
+  <button data-t="place" title="Click to fix charges to the structure; they go off together when you press Enter">Place charges<kbd>4</kbd></button>
+ </div>
+ <div class="grp"><button id="fpbtn" title="Walk around the site in first person, with weapons and tools">First person<kbd>B</kbd></button></div>
+ <div class="grp" id="armset">
+  <button id="fire" disabled title="Set off the placed charges">Fire <span id="nch">0</span><kbd>Enter</kbd></button>
+  <select id="delay" aria-label="Firing sequence" title="Fire all at once, or one after another in the order placed">
+   <option value="0">All at once</option>
+   <option value="0.025">25 ms apart</option>
+   <option value="0.1">100 ms apart</option>
+   <option value="0.25">250 ms apart</option>
+   <option value="0.5">0.5 s apart</option>
+   <option value="1">1 s apart</option>
+  </select>
+  <button id="undoc" disabled title="Remove the last charge placed">Undo<kbd>Z</kbd></button>
+  <button id="clearc" disabled title="Remove all placed charges">Clear<kbd>X</kbd></button>
+ </div>
+ <div class="grp" id="recset">
+  <button id="rec" title="Record what happens, to replay it smoothly afterwards"><span class="dot"></span><span id="recl">Record</span><kbd>C</kbd></button>
+  <button id="play" disabled title="Replay the recording, smoothly and with nothing calculated">Replay<kbd>P</kbd></button>
+  <span id="rect" hidden></span>
+ </div>
+ <label for="kg">TNT <input id="kg" type="range" min="0" max="100" value="45"><output id="kgv">10 kg</output></label>
+ <label for="lf">Load × <input id="lf" type="range" min="100" max="300" step="5" value="100"><output id="lfv">1.00</output></label>
+ <label for="smoke" title="How much dust and smoke is drawn (lower is also faster)">Smoke <input id="smoke" type="range" min="0" max="100" step="5" value="100"><output id="smokev">100%</output></label>
+ <select id="preset" aria-label="Structure"></select>
+ <button id="reset">Rebuild<kbd>R</kbd></button>
+ <select id="view" aria-label="View" title="View (V cycles)">
+  <option value="normal">View: normal</option>
+  <option value="stress">Stress (use of capacity)</option>
+  <option value="pressure">Blast pressure (peak)</option>
+  <option value="shock">Shockwave 3D</option>
+  <option value="air">Air pressure (live slice)</option>
+  <option value="damage">Damage</option>
+  <option value="speed">Speed</option>
+ </select>
+ <button id="dview">Deflection ×100<kbd>D</kbd></button>
+ <button id="slow">Slow motion</button>
+ <label for="slowf" title="Slow-motion speed: from 1/2 down to 1/1000 of real time">Speed <input id="slowf" type="range" min="10" max="100" step="1" value="20"><output id="slowv">1/4×</output></label>
+ <button id="fbtn">Fracture<kbd>F</kbd></button>
+</nav>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script>window.THREE || document.write('<script src="vendor/three.min.js"><\/script>')</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>THREE.OrbitControls || document.write('<script src="vendor/OrbitControls.js"><\/script>')</script>
+<script src="structures.js"></script>
+<script src="soft.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
