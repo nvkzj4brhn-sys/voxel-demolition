@@ -6,6 +6,12 @@
    two axes and torsion, as in a frame/grillage analysis. Materials meeting at a joint act in
    series. Voxels on the ground are held by fixed foundation beams.
 
+   Poisson effect: a lattice of independent bonds has none (a bar pulled along x does not get thinner).
+   Each voxel therefore also carries a volumetric term 1/2 kappa a^3 (ex + ey + ez)^2 in the strains its
+   intact bonds give it, and intact bonds carry E/(1+nu) axially; kappa depends on how many directions
+   the voxel has bonds in, so that a bar gets E (uniaxial stress), a one-voxel wall or slab gets
+   E/(1-nu^2) in its plane (plane stress) and a solid block the full 3D law (lambda + 2 mu, lambda).
+
    Loads: self-weight of every voxel (rho * a^3 * g) times a load factor, plus the forces and
    moments that debris and hanging pieces (simulated in physics.js) put on the structure.
 
@@ -33,6 +39,9 @@
   const K1 = 12 * Ia / (a ** 3 * (1 + PHI)), K2 = 6 * Ia / (a * a * (1 + PHI));
   const K3 = (4 + PHI) * Ia / (a * (1 + PHI)), K4 = (2 - PHI) * Ia / (a * (1 + PHI));
   const AREA = a * a, SMOD = a ** 3 / 6, STOR = 0.208 * a ** 3;
+  const AX = 1 / (1 + NU);                         // axial share of an intact bond (2 mu = E / (1 + nu))
+  // volumetric modulus kappa / E for a voxel with bonds in 1, 2 or 3 directions (see the Poisson note above)
+  const KAPPA = [0, NU / (1 + NU), NU / (1 - NU * NU), NU / ((1 + NU) * (1 - 2 * NU))];
   let CB = 8;                                       // coarse block edge, in voxels (8: half the time of 6 to the same answer)
   const NS = m => (m & 127) === 3 || (m & 127) === 12;   // non-structural cladding (glass, sheet): weight only, hung on its host
 
@@ -87,7 +96,7 @@
         if (!ok || (brk[c] & bit) || map[d] < 0) return;
         const pb = props(mat[d], health(hl, d)), e = 2 * pa.E * pb.E / (pa.E + pb.E), cr = (brk[c] & (bit << 3)) ? 1 : 0;
         // cracked: reinforced sections keep about half their axial stiffness; no-tension materials lose it while open
-        let ea = e;
+        let ea = e * AX;
         if (cr) ea = Math.min(pa.tres, pb.tres) > 0 ? e * 0.5 : (openBits[c] & bit) ? e * 1e-3 : e;
         bA.push(k); bB.push(map[d]); bX.push(ax); bE.push(ea); bEb.push(cr ? e * CRACK_BEND : e); bCr.push(cr);
       };
@@ -107,6 +116,45 @@
     }
     const BA = Int32Array.from(bA), BB = Int32Array.from(bB), BX = Uint8Array.from(bX), BE = Float64Array.from(bE), BEb = Float64Array.from(bEb), BCr = Uint8Array.from(bCr);
     const GN = Int32Array.from(gN), GE = Float64Array.from(gE);
+    // ---- Poisson: each node's neighbours through intact bonds, per direction: [lower, upper] node index,
+    // -1 none, -2 the ground (fixed); and kappa a^3 for the node ----
+    const PN = new Int32Array(nn * 6).fill(-1), PK = new Float64Array(nn);
+    for (let b = 0; b < bA.length; b++) if (!bCr[b]) { PN[bA[b] * 6 + bX[b] * 2 + 1] = bB[b]; PN[bB[b] * 6 + bX[b] * 2] = bA[b]; }
+    for (let g = 0; g < gN.length; g++) PN[gN[g] * 6 + 2] = -2;
+    // A direction takes part only where the node is bonded on both sides: a face is free to move along its
+    // normal (no stress across a free surface), which a one-sided strain cannot express (a two-voxel slab
+    // could not thin where it is stretched and thicken where it is compressed). A node bonded on one side
+    // only in every direction (the end of a bar) keeps those directions.
+    for (let k = 0; k < nn; k++) {
+      const o = k * 6; let both = 0, one = 0;
+      for (let d = 0; d < 3; d++) { const L = PN[o + d * 2] !== -1, R = PN[o + d * 2 + 1] !== -1; if (L && R) both++; else if (L || R) one++; }
+      if (both) for (let d = 0; d < 3; d++) if (PN[o + d * 2] === -1 || PN[o + d * 2 + 1] === -1) PN[o + d * 2] = PN[o + d * 2 + 1] = -1;
+      PK[k] = KAPPA[both || one] * props(mat[cells[k]], health(hl, cells[k])).E * a ** 3;
+    }
+    // trace of the strain at node k (sum of its normal strains along x, y, z)
+    const ia2 = 1 / (2 * a), ia1 = 1 / a;
+    function trace(x, k) {
+      let t = 0;
+      for (let d = 0, o = k * 6; d < 3; d++) {
+        const L = PN[o + d * 2], R = PN[o + d * 2 + 1];
+        if (R >= 0) t += L >= 0 ? (x[R * 6 + d] - x[L * 6 + d]) * ia2 : L === -2 ? x[R * 6 + d] * ia2 : (x[R * 6 + d] - x[o + d]) * ia1;
+        else if (L !== -1) t += (x[o + d] - (L >= 0 ? x[L * 6 + d] : 0)) * ia1;
+      }
+      return t;
+    }
+    // forces of the volumetric terms: y += dW/du, W = 1/2 sum PK t^2
+    function poisson(x, y) {
+      for (let k = 0; k < nn; k++) {
+        const f = PK[k] * trace(x, k); if (!f) continue;
+        for (let d = 0, o = k * 6; d < 3; d++) {
+          const L = PN[o + d * 2], R = PN[o + d * 2 + 1];
+          if (R >= 0) {
+            if (L !== -1) { y[R * 6 + d] += f * ia2; if (L >= 0) y[L * 6 + d] -= f * ia2; }
+            else { y[R * 6 + d] += f * ia1; y[o + d] -= f * ia1; }
+          } else if (L !== -1) { y[o + d] += f * ia1; if (L >= 0) y[L * 6 + d] -= f * ia1; }
+        }
+      }
+    }
 
     // ---- loads ----
     const f = new Float64Array(nd);
@@ -164,7 +212,8 @@
         F = e * (K1 * du - K2 * (ta + tc)); y[ia + r] += F; y[ic + r] -= F;
         y[ia + 3 + q] += e * (-K2 * du + K3 * ta + K4 * tc); y[ic + 3 + q] += e * (-K2 * du + K4 * ta + K3 * tc);
       }
-      for (let g = 0; g < ng; g++) beam(x, y, -1, GN[g] * 6, 1, GE[g], GE[g]);
+      for (let g = 0; g < ng; g++) beam(x, y, -1, GN[g] * 6, 1, GE[g] * AX, GE[g]);
+      poisson(x, y);
     }
 
     // ---- block-Jacobi preconditioner: invert each node's 6x6 diagonal block ----
@@ -176,7 +225,21 @@
       M(r, r, e * K1); M(r, 3 + q, -s * e * K2); M(3 + q, r, -s * e * K2); M(3 + q, 3 + q, e * K3);
     };
     for (let b = 0; b < nb; b++) { addBlock(BA[b], BX[b], BE[b], BEb[b], false); addBlock(BB[b], BX[b], BE[b], BEb[b], true); }
-    for (let g = 0; g < ng; g++) addBlock(GN[g], 1, GE[g], GE[g], true);
+    for (let g = 0; g < ng; g++) addBlock(GN[g], 1, GE[g] * AX, GE[g], true);
+    // the volumetric terms' share of each node's own 6x6 block: PK c_i c_j for the coefficients c of
+    // that node's displacements in each term
+    {
+      const cn = [], cd = [], cc = [];
+      for (let k = 0; k < nn; k++) {
+        cn.length = cd.length = cc.length = 0;
+        for (let d = 0, o = k * 6; d < 3; d++) {
+          const L = PN[o + d * 2], R = PN[o + d * 2 + 1];
+          if (R >= 0) { if (L !== -1) { cn.push(R); cd.push(d); cc.push(ia2); if (L >= 0) { cn.push(L); cd.push(d); cc.push(-ia2); } } else { cn.push(R, k); cd.push(d, d); cc.push(ia1, -ia1); } }
+          else if (L !== -1) { cn.push(k); cd.push(d); cc.push(ia1); if (L >= 0) { cn.push(L); cd.push(d); cc.push(-ia1); } }
+        }
+        for (let i = 0; i < cn.length; i++) for (let j = 0; j < cn.length; j++) if (cn[i] === cn[j]) Dg[cn[i] * 36 + cd[i] * 6 + cd[j]] += PK[k] * cc[i] * cc[j];
+      }
+    }
     const Minv = new Float64Array(nn * 36);
     for (let k = 0; k < nn; k++) invert6(Dg, Minv, k * 36);
 
@@ -392,6 +455,15 @@
     // ---- member forces and checks ----
     const nodeU = new Float32Array(nn), nodeMode = new Uint8Array(nn), nodeF = new Float32Array(nn * 4);
     const fails = [];
+    const PF = new Float64Array(nn); for (let k = 0; k < nn; k++) PF[k] = PK[k] * trace(u, k);
+    // coefficient of node j's displacement along d in node k's strain trace (j = -2: the ground)
+    const coefP = (k, d, j) => {
+      const L = PN[k * 6 + d * 2], R = PN[k * 6 + d * 2 + 1];
+      if (R >= 0 && L !== -1) return j === R ? ia2 : j === L ? -ia2 : 0;
+      if (R >= 0) return j === R ? ia1 : 0;
+      if (L !== -1) return j === L ? -ia1 : 0;
+      return 0;
+    };
     let reaction = 0, worst = 0, worstMode = 0, worstCell = -1, nCracked = 0;
     // modes: 1 axial tension, 2 bending tension, 3 compression/crushing, 4 shear/torsion, 5 hinge rotation,
     //        6 joint pulled apart, 7 excessive deformation (part of a collapse mechanism), 8 column buckling
@@ -401,7 +473,10 @@
       const chi = p === 1 ? Math.min(k1 >= 0 ? chiN[k1] : 1, chiN[k2]) : 1;
       const q = (p + 1) % 3, r = (p + 2) % 3, xa = i => ia < 0 ? 0 : u[ia + i];
       const ft = Math.min(pa.ft, pb.ft), fc = Math.min(pa.fc, pb.fc), fs = Math.min(pa.fs, pb.fs);
-      const Nf = ea * cEA * (u[ic + p] - xa(p));                      // + tension
+      let Nf = ea * cEA * (u[ic + p] - xa(p));                        // + tension
+      // volumetric (Poisson) part of the force across this joint: what the terms of the nodes on one side
+      // put on the node on the other side (they reach one node each way; the ground has no term of its own)
+      if (!cr) Nf += (k1 >= 0 ? PF[k1] * coefP(k1, p, k2) : 0) - PF[k2] * coefP(k2, p, k1 >= 0 ? k1 : -2);
       const T = e * cGJ * (u[ic + 3 + p] - xa(3 + p));
       let du = xa(q) - u[ic + q], ta = xa(3 + r), tc = u[ic + 3 + r];
       // bending moment at the joint face (the beam's midpoint): the part of the end moments that comes
@@ -456,7 +531,7 @@
     }
     for (let g = 0; g < ng; g++) {
       const k = GN[g], pa = props(mat[cells[k]], health(hl, cells[k]));
-      reaction -= check(-1, k, -1, k * 6, 1, GE[g], GE[g], 0, pa, pa, cells[k], 0); // foundations do not fail
+      reaction -= check(-1, k, -1, k * 6, 1, GE[g] * AX, GE[g], 0, pa, pa, cells[k], 0); // foundations do not fail
     }
     let maxDisp = 0;
     const disp = new Float32Array(nn * 3);

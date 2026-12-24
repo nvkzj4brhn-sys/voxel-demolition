@@ -654,8 +654,15 @@ function showEnergy(e) {
   if (!bar) return;
   const J = v => v < 1e3 ? Math.round(v) + ' J' : v < 1e6 ? fmt(v / 1e3, 1) + ' kJ' : fmt(v / 1e6, 2) + ' MJ';
   bar.innerHTML = tot > 1 ? Object.keys(ENC).map(k => `<i style="width:${100 * e[k] / tot}%;background:${ENC[k]}"></i>`).join('') : '';
-  $('en-in').textContent = `${J(e.blast)} explosive · ${J(e.gravity)} gravity`;
+  $('en-in').textContent = `${J(e.blast)} explosive · ${J(e.gravity)} gravity` + (e.weapons ? ` · ${J(e.weapons)} weapons` : '');
   for (const k of Object.keys(ENC)) $('en-' + k).textContent = J(e[k]) + (tot > 1 ? ` · ${Math.round(100 * e[k] / tot)}%` : '');
+  // energy balance: more accounted for than put in means the simulation created energy somewhere
+  const inp = e.blast + e.gravity + (e.weapons || 0), bal = $('en-bal');
+  if (bal) {
+    const now = e.excess || 0, worst = e.worst || 0, bad = worst > .02 * inp && worst > 1e3;
+    bal.textContent = worst < 1 ? 'balanced' : `${J(now)} over now · worst ${J(worst)}` + (inp > 1 ? ` (${(100 * worst / inp).toFixed(worst < .01 * inp ? 2 : 0)}% of input)` : '');
+    bal.style.color = bad ? '#ff6a4d' : '';
+  }
 }
 // the shock front: the 1 m air cells it reached in the last moments, coloured by overpressure (white
 // over 100 kPa, orange to red below), so it shows going round walls, in through windows and along floors

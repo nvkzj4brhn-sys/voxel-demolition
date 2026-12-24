@@ -58,4 +58,13 @@ It needs an internet connection the first time: three.js 0.128 comes from the js
 
 ## Accuracy
 
-The elastic solver was checked against beam theory: a cantilever 15 times as long as it is deep deflects within 0.3% of Timoshenko theory with 1, 2 or 4 voxels through its depth, and a portal frame comes within 3% of an exact frame analysis. The lattice has no Poisson effect, so slabs are a few per cent softer than plate theory predicts. Strengths, cracking and collapse are engineering approximations meant to look and behave plausibly, not a design tool.
+The elastic solver was checked against theory:
+
+- a cantilever 15 times as long as it is deep deflects within 0.6% of Timoshenko beam theory with 1, 2 or 4 voxels through its depth, and its peak stress is within 2.6%;
+- deep beams (length 1 to 4 times the depth), where shear matters, deflect within 5% of Timoshenko theory;
+- a portal frame comes within 4.5% of an exact frame analysis;
+- simply supported slabs 2 and 4 voxels thick come within 4% of plate theory, including the Poisson effect (each voxel carries a volumetric term, so material pulled one way gets thinner the other ways). Slabs one voxel thick have no Poisson effect in bending and come out about 8% stiff in the test, partly from the supports.
+
+The energy panel balances what went in (explosives, weapons, gravity) against motion, elastic energy, plastic work, cracks and heat, and shows any excess in red.
+
+Strengths, cracking and collapse are engineering approximations meant to look and behave plausibly, not a design tool.

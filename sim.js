@@ -1269,7 +1269,7 @@ const fxQ = [];                       // explosions and saw cuts for the page to
 const blasts = [];
 const blastLoad = new Map();          // cell -> [fx, fy, fz]: equivalent blast load for the next analysis
 const blastV = new Map();             // cell -> [vx, vy, vz, time]: velocity the shock gave a surviving voxel
-const EN = { blast: 0, gravity: 0, fracture: 0 };   // energy put in (J, cumulative) and spent in cracks
+const EN = { blast: 0, gravity: 0, weapons: 0, fracture: 0, excess: 0, plastic: 0 };   // energy put in (J, cumulative), spent in cracks, and the worst excess seen
 const bstats = { rooms: 0, roomP: 0, reached: 0, pulverised: 0, spalled: 0, byGas: 0, byShock: 0, byNear: 0, roomV: 0, roomVents: 0 };
 
 // scaled arrival time tZ(Z) for 1 kg (time scales with W^(1/3) at the same Z)
@@ -1871,6 +1871,7 @@ function shoot(o, dir, kind) {
   const hit = pick(o, dir), reach = g.reach || 400;
   if (!hit || hit.t > reach) { if (!g.reach) fxQ.push({ k: 'tr', to: [o.x + dir.x * 300, o.y + dir.y * 300, o.z + dir.z * 300] }); return; }
   const p = hit.p, J = g.m * g.v, E0 = .5 * g.m * g.v * g.v;
+  EN.weapons += E0;
   if (!g.reach) fxQ.push({ k: 'tr', to: [p.x, p.y, p.z] });
   fxQ.push({ k: 'hit', x: p.x, y: p.y, z: p.z, w: kind });
   if (hit.b) {                                         // a moving piece
@@ -1881,7 +1882,7 @@ function shoot(o, dir, kind) {
     const v = bodyVoxelAt(b, p.x, p.y, p.z);
     if (v >= 0) {
       const q = b.cells[v], m = b.mats[v], Ev = voxEnergy(m), hp = q >= 0 ? hl[q] || 255 : 255, E = E0 * g.eff;
-      if (q >= 0 && E < Ev * hp / 255) hl[q] = Math.max(1, hp - E / Ev * 255);
+      if (q >= 0 && E < Ev * hp / 255) { hl[q] = Math.max(1, hp - E / Ev * 255); EN.fracture += E; }
       else if (b.n > 1 || q >= 0) { removeVoxels(b, new Set([v]), 2, -dir.x, -dir.y, -dir.z, 0); meshDirty = true; }
     }
     if (g.frac && !b.dead) fq.push({ b, cell: -1, x: p.x, y: p.y, z: p.z, nx: dir.x, ny: dir.y, nz: dir.z, vn: g.v, J, E: E0, t: simT, n0: b.n, v0: Float64Array.from(b.v0), d: null });
@@ -1898,8 +1899,8 @@ function shoot(o, dir, kind) {
     if (!mat[c]) continue;
     if (cy(c) === 0) break;                              // the foundation course
     const Ev = voxEnergy(mat[c]), need = Ev * hl[c] / 255;
-    if (E < need) { hl[c] = Math.max(1, hl[c] - E / Ev * 255); E = 0; break; }
-    E -= need; pulverise(c, dir.x * 3, dir.y * 3 + .5, dir.z * 3); broke++;
+    if (E < need) { hl[c] = Math.max(1, hl[c] - E / Ev * 255); EN.fracture += E; E = 0; break; }
+    E -= need; EN.fracture += need; pulverise(c, dir.x * 3, dir.y * 3 + .5, dir.z * 3); broke++;
   }
   // a spray of chips and a puff off the face that was struck
   cellColour(hit.c, tmpC, 0, m0);
@@ -1958,6 +1959,7 @@ function launchBlock(o, v) {
   for (let k = 0; k < 8; k++) { ints[k * 3] = k & 1; ints[k * 3 + 1] = k >> 1 & 1; ints[k * 3 + 2] = k >> 2; cols[k * 3] = .36; cols[k * 3 + 1] = .4; cols[k * 3 + 2] = .46; }
   const b = PHYS.makeBody({ ints, mats, cols, cells, qx: 0, qy: 0, qz: 0, qw: 1, ox: o.x - A / 2, oy: o.y - A / 2, oz: o.z - A / 2, vx: v.x, vy: v.y, vz: v.z });
   b.vidx = new Map(); byId.set(b.id, b); allocSlots(b); b.launched = true;
+  EN.weapons += PHYS.kinetic(b);
 }
 // pieces whose bounding sphere the ray o + t dir (0 <= t <= tMax) passes through
 function bodiesNearRay(o, dir, tMax) {
@@ -2206,7 +2208,7 @@ function reset() {
   mat.fill(0); brk.fill(0); rup.fill(0); hl.fill(0); util.fill(0); nodeOf.fill(-1); owner.fill(0); snapT.fill(0);
   lastCells = new Int32Array(0); lastRes = null; dispArr = null;
   PHYS.clear(); DEBRIS.clear(); byId.clear(); dynTop = 0; dynHoles = 0; dyn.count = 0; dyn.instanceMatrix.array.fill(0);
-  dustQ.length = 0; fxQ.length = 0; resetN++; evLog.length = 0; PHYS.events.length = 0; PHYS.stats.maxRate = 0; blasts.length = 0; pending = []; charges = []; firing = []; projs.length = 0; dmgPts.length = 0; badSolves = 0; blastLoad.clear(); looseQ.length = 0; pk.fill(0); airTa.fill(-1e9); airPs.fill(0); airGas.fill(0); lastAir = -9; sliceSend = true; blastV.clear(); EN.blast = EN.gravity = EN.fracture = 0; debSent = -1; fq.length = 0; dbg.hits.length = dbg.bonds.length = 0;
+  dustQ.length = 0; fxQ.length = 0; resetN++; evLog.length = 0; PHYS.events.length = 0; PHYS.stats.maxRate = 0; blasts.length = 0; pending = []; charges = []; firing = []; projs.length = 0; dmgPts.length = 0; badSolves = 0; blastLoad.clear(); looseQ.length = 0; pk.fill(0); airTa.fill(-1e9); airPs.fill(0); airGas.fill(0); lastAir = -9; sliceSend = true; blastV.clear(); EN.blast = EN.gravity = EN.weapons = EN.fracture = EN.excess = EN.plastic = 0; debSent = -1; fq.length = 0; dbg.hits.length = dbg.bonds.length = 0;
   Object.assign(stats, { converted: 0, torn: 0, snapped: 0 }); Object.assign(bstats, { rooms: 0, roomP: 0, reached: 0, pulverised: 0 }); Object.assign(fstats, { fractures: 0, queued: 0, bending: 0, toDebris: 0, structureHits: 0, vnByOrigin: [0, 0, 0, 0], hinged: 0, crushed: 0, wave: 0, waveReach: 0, firstTopHit: 0 });
   const p = PRESETS[state.preset] || PRESETS.tower;
   p.build(mat);
@@ -2375,8 +2377,15 @@ let enMsg = null;
 function ledger() {
   let kin = DEBRIS.kinetic();
   for (const b of PHYS.bodies) if (!b.sleep) kin += PHYS.kinetic(b);
-  const el = PHYS.stats.elastic || 0, pl = PHYS.stats.plasticW || 0, fr = EN.fracture, inp = EN.blast + Math.max(0, EN.gravity);
-  return { blast: EN.blast, gravity: Math.max(0, EN.gravity), kin, el, pl, fr, heat: Math.max(0, inp - kin - el - pl - fr) };
+  // plastic work as estimated by the connections, but never more than the steps actually took out of the motion;
+  // work done cannot be undone, so it only grows (energy the steps put back into motion then shows as excess)
+  EN.plastic = Math.max(EN.plastic, Math.min(PHYS.stats.plasticW || 0, Math.max(0, PHYS.stats.stepLoss ?? Infinity)));
+  const el = PHYS.stats.elastic || 0, pl = EN.plastic, fr = EN.fracture, inp = EN.blast + EN.weapons + Math.max(0, EN.gravity);
+  // the rest is heat and sound; if more is accounted for than went in, the simulation made energy somewhere:
+  // report that excess (and the worst seen since the last rebuild) instead of hiding it
+  const rest = inp - kin - el - pl - fr;
+  if (-rest > EN.excess) EN.excess = -rest;
+  return { blast: EN.blast, gravity: Math.max(0, EN.gravity), weapons: EN.weapons, kin, el, pl, fr, heat: Math.max(0, rest), excess: Math.max(0, -rest), worst: EN.excess };
 }
 function hud() {
   enMsg = ledger();

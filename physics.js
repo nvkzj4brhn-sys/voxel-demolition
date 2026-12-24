@@ -35,6 +35,11 @@
      opt.stiff scales the stiffness (1 = real material), opt.bounce the coefficients of restitution. */
   const opt = { stiff: 1, bounce: 1, elastic: true, hingeCollide: true, crackSoft: false };   // crackSoft: softer cracked hinges (they jitter against contacts and never settle)
   let plasticW = 0;                                     // plastic work done in the connections, J (cumulative)
+  // energy the steps actually took out of the pieces' motion and height, less what went into elastic energy (J, cumulative).
+  // The plastic work above is worked out from each connection's predicted correction, and when several connections and
+  // contacts act on the same pieces in one substep it comes out a few per cent high; this is the exact total it cannot exceed.
+  let stepLoss = 0, elPrev = 0;
+  const mechE = () => { let e = 0; for (const b of bodies) e += b.sleep ? b.M * G * b.y : root.PHYS.kinetic(b) + b.M * G * b.y; return e; };
   const G = 9.81;
   const MU_S = 0.75, MU_D = 0.6, MU_J = 0.6;           // friction: contact static/kinetic, across a cracked joint
   const SHRINK = 0.012 * A;                            // contact points sit this far inside the body
@@ -826,6 +831,7 @@
     if (part) for (const b of bodies) b.pin = part.fast ? !part.set.has(b) : part.set.has(b);
     for (let i = bodies.length - 1; i >= 0; i--) { const b = bodies[i]; if (b.y < -30) { removeBody(b); env.lost?.(b); } }
     const awake = bodies.filter(b => !b.sleep && !b.pin);
+    const mech0 = mechE();
     for (const b of bodies) {
       if (b.sleep) { if (b.v0s) continue; b.v0s = 1; } else b.v0s = 0;        // a sleeping piece's is zero: set once
       const v = b.v0; v[0] = b.vx; v[1] = b.vy; v[2] = b.vz; v[3] = b.wx; v[4] = b.wy; v[5] = b.wz;
@@ -1015,7 +1021,8 @@
     // elastic energy stored in the connections: 1/2 F^2 / k for each spring
     if (opt.elastic) { const s = 1 / opt.stiff; for (const j of liveJ) if (!j.broken) j.ee = .5 * s * (j.fN * j.fN * j.cN + j.fV * j.fV * j.cV + j.mB * j.mB * j.cM + j.mT * j.mT * j.cT); }
     let ee = 0; for (const j of joints) ee += opt.elastic ? j.ee : 0;
-    stats.elastic = ee; stats.plasticW = plasticW;
+    stepLoss += mech0 - mechE() - (ee - elPrev); elPrev = ee;
+    stats.elastic = ee; stats.plasticW = plasticW; stats.stepLoss = stepLoss;
     // bending use of each working connection this frame (moment / plastic moment), for brittle breaks
     for (const j of liveJ) if (!j.broken) { const ms = j.ms; j.mUse = Math.sqrt(ms[0] * ms[0] + ms[1] * ms[1] + ms[2] * ms[2]) / (nsub * h2) / (j.mCap || j.M0 || 1); }
     // ---- forces passed to the static structure (smoothed) ----
@@ -1200,7 +1207,7 @@
     irotTo(b, x, y, z, o) { irot(b, x, y, z); o[0] = RX; o[1] = RY; o[2] = RZ; },
     setEnv(e) { env = e; },
     hinge, events,
-    clear() { events.length = 0; bodies.length = 0; joints.length = 0; stats.buckled = 0; plasticW = 0; stats.plasticW = 0; stats.elastic = 0; },
+    clear() { events.length = 0; bodies.length = 0; joints.length = 0; stats.buckled = 0; plasticW = 0; stats.plasticW = 0; stats.elastic = 0; stepLoss = 0; elPrev = 0; stats.stepLoss = 0; },
     opt,
     // kinetic energy of a body: translation plus rotation (1/2 w.I.w in body axes), J
     kinetic(b) { irot(b, b.wx, b.wy, b.wz); const I = b.I0, x = RX, y = RY, z = RZ; return .5 * b.M * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz) + .5 * (I[0] * x * x + I[1] * y * y + I[2] * z * z + 2 * (I[3] * x * y + I[4] * x * z + I[5] * y * z)); },
